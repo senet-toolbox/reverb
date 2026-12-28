@@ -713,8 +713,10 @@ test "responses carry exactly one Connection header" {
 
 const Greeting = struct { message: []const u8 };
 
+const long_message: [200]u8 = @splat('x');
+
 fn greetJson(ctx: *reverb.Context) !void {
-    try ctx.JSON(Greeting, .{ .message = "x" ** 200 });
+    try ctx.JSON(Greeting, .{ .message = &long_message });
 }
 
 // The server's allocator lives as long as the process, so a response body

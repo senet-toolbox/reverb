@@ -895,16 +895,16 @@ fn getUnderlyingValue(comptime T: type, comptime OT: type, v: OT) T {
 }
 
 fn fastJson(comptime T: type, data: T, writer: *String) !void {
-    const fields = @typeInfo(T).@"struct".fields;
+    const info = @typeInfo(T).@"struct";
     writer.append_str("{");
-    inline for (fields, 0..) |f, j| {
-        const field_value_optional = @field(data, f.name);
-        const is_optional = @typeInfo(f.type) == .optional;
+    inline for (info.field_names, info.field_types, 0..) |name, FieldType, j| {
+        const field_value_optional = @field(data, name);
+        const is_optional = @typeInfo(FieldType) == .optional;
         const field_type: type = getUnderlyingType(@TypeOf(field_value_optional));
         if (!is_optional or (is_optional and field_value_optional != null)) {
             const field_value = getUnderlyingValue(field_type, @TypeOf(field_value_optional), field_value_optional);
             writer.append_str("\"");
-            writer.append_str(f.name);
+            writer.append_str(name);
             writer.append_str("\"");
             writer.append_str(": ");
             switch (field_type) {
@@ -959,7 +959,7 @@ fn fastJson(comptime T: type, data: T, writer: *String) !void {
                     }
                 },
             }
-            if (j < fields.len - 1) writer.append_str(", ");
+            if (j < info.field_names.len - 1) writer.append_str(", ");
         }
     }
     writer.append_str("}");
@@ -1818,7 +1818,7 @@ pub fn parseMulti(self: *Self) !void {
 /// CredentialsReq { name: "Vic", password: "password" }.
 pub fn bind(self: *Self, comptime T: type, value: *T) !void {
     // assert_cm(@intFromEnum(self.content_type) == @intFromEnum(helpers.ContentType.JSON), "Http Payload must be JSON to Bind");
-    const fields = @typeInfo(T).@"struct".fields;
+    const info = @typeInfo(T).@"struct";
     // print("{s}\n", .{self.payload[0..self.content_length]});
     var parsed = std.json.parseFromSlice(
         T,
@@ -1828,17 +1828,17 @@ pub fn bind(self: *Self, comptime T: type, value: *T) !void {
     ) catch return error.MalformedJson;
 
     // we need to parse the struct []const u8 into []u8 to store in the hashmap
-    inline for (fields) |f| {
-        if (f.type == []const u8) {
-            const field_value = @field(parsed.value, f.name);
-            @field(parsed.value, f.name) = try helpers.convertStringToSlice(field_value, self.requestAllocator());
+    inline for (info.field_names, info.field_types) |name, FieldType| {
+        if (FieldType == []const u8) {
+            const field_value = @field(parsed.value, name);
+            @field(parsed.value, name) = try helpers.convertStringToSlice(field_value, self.requestAllocator());
         }
     }
     value.* = parsed.value;
 }
 
 pub fn glue(self: *Self, comptime T: type) !T {
-    const fields = @typeInfo(T).@"struct".fields;
+    const info = @typeInfo(T).@"struct";
     var parsed = try std.json.parseFromSlice(
         T,
         self.requestAllocator(),
@@ -1847,10 +1847,10 @@ pub fn glue(self: *Self, comptime T: type) !T {
     );
 
     // we need to parse the struct []const u8 into []u8 to store in the hashmap
-    inline for (fields) |f| {
-        if (f.type == []const u8) {
-            const field_value = @field(parsed.value, f.name);
-            @field(parsed.value, f.name) = try helpers.convertStringToSlice(field_value, self.requestAllocator());
+    inline for (info.field_names, info.field_types) |name, FieldType| {
+        if (FieldType == []const u8) {
+            const field_value = @field(parsed.value, name);
+            @field(parsed.value, name) = try helpers.convertStringToSlice(field_value, self.requestAllocator());
         }
     }
     return parsed.value;

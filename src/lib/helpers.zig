@@ -193,7 +193,7 @@ fn parseCookie(header: []const u8) ?[]const u8 {
 }
 
 fn convertStringTo16Slice(haystack: []const u8) [16]u8 {
-    var result: [16]u8 = [_]u8{0} ** 16; // Initialize with zeroes.
+    var result: [16]u8 = @splat(0); // Initialize with zeroes.
     std.mem.copyForwards(u8, result[0..16], haystack[0..16]);
     return result;
 }
@@ -626,7 +626,7 @@ const HeaderLookup = struct {
 
     pub fn init() @This() {
         var table = @This(){
-            .first_char = [_]u8{0} ** 256,
+            .first_char = @splat(0),
         };
 
         // Initialize with special values for known headers
@@ -1170,7 +1170,7 @@ pub const UUID = struct {
 };
 
 // Zero UUID
-pub const zero: UUID = .{ .bytes = .{0} ** 16 };
+pub const zero: UUID = .{ .bytes = @splat(0) };
 
 // Convenience function to return a new v4 UUID.
 pub fn newV4() UUID {
@@ -1349,8 +1349,11 @@ test "expectedHttpRequestLength frames requests correctly" {
         error.BodyTooLarge,
         expectedHttpRequestLength("POST / HTTP/1.1\r\nContent-Length: 99999\r\n\r\n", max_body),
     );
-    const giant = "GET / HTTP/1.1\r\n" ++ ("X-Pad: 0123456789\r\n" ** 1200);
-    try testing.expectError(error.HeaderTooLarge, expectedHttpRequestLength(giant, max_body));
+    const padding: [1200][19]u8 = @splat("X-Pad: 0123456789\r\n".*);
+    var giant: [16 + @sizeOf(@TypeOf(padding))]u8 = undefined;
+    @memcpy(giant[0..16], "GET / HTTP/1.1\r\n");
+    @memcpy(giant[16..], std.mem.asBytes(&padding));
+    try testing.expectError(error.HeaderTooLarge, expectedHttpRequestLength(&giant, max_body));
 }
 
 // `chunked` is supported. Any other coding is refused rather than ignored:

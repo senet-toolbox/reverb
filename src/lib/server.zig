@@ -89,7 +89,7 @@ pub fn Server(comptime Config: type) type {
             pub fn init() @This() {
                 var table = @This(){
                     // Create an array of 256 bytes, all initialized to 0.
-                    .first_char = [_]u8{0} ** 256,
+                    .first_char = @splat(0),
                 };
 
                 // Assign a unique integer for each known HTTP method based on its first letter.
@@ -269,7 +269,7 @@ pub fn Server(comptime Config: type) type {
         ) !void {
             std.log.info("addRoute {s} {s}", .{ path, method });
             // const idx = MethodLookup.first_char[method[0]];
-            var radix = reverb.routes[@as(usize, @intFromEnum(method))];
+            var radix = reverb.routes[@as(usize, @backingInt(method))];
             const out = try std.fmt.allocPrint(reverb.arena, "{s}", .{path});
             try radix.addRoute(out, handler, middlewares);
             const end_colon_op = std.mem.indexOf(u8, path, "/:");
@@ -303,7 +303,7 @@ pub fn Server(comptime Config: type) type {
             handler: HandlerFunc,
             middlewares: []const MiddleFunc,
         ) !void {
-            var radix = reverb.routes[@as(usize, @intFromEnum(Methods.GET))];
+            var radix = reverb.routes[@as(usize, @backingInt(Methods.GET))];
             const out = try std.fmt.allocPrint(reverb.arena, "{s}", .{path});
             try radix.addRoute(out, handler, middlewares);
             const end_colon_op = std.mem.indexOf(u8, path, "/:");
@@ -331,11 +331,11 @@ pub fn Server(comptime Config: type) type {
             handler: HandlerFunc,
             middlewares: []const MiddleFunc,
         ) !void {
-            var radix = reverb.routes[@as(usize, @intFromEnum(Methods.GET))];
+            var radix = reverb.routes[@as(usize, @backingInt(Methods.GET))];
             radix.universal_mode = true;
             try radix.addUniversalRoute(handler, middlewares);
             radix.universal_mode = true;
-            reverb.routes[@as(usize, @intFromEnum(Methods.GET))] = radix;
+            reverb.routes[@as(usize, @backingInt(Methods.GET))] = radix;
             return;
         }
 
@@ -355,7 +355,7 @@ pub fn Server(comptime Config: type) type {
             handler: HandlerFunc,
             middlewares: []const MiddleFunc,
         ) !void {
-            var radix = reverb.routes[@as(usize, @intFromEnum(Methods.DELETE))];
+            var radix = reverb.routes[@as(usize, @backingInt(Methods.DELETE))];
             const out = try std.fmt.allocPrint(reverb.arena, "{s}", .{path});
             try radix.addRoute(out, handler, middlewares);
             const end_colon_op = std.mem.indexOf(u8, path, "/:");
@@ -384,7 +384,7 @@ pub fn Server(comptime Config: type) type {
             handler: HandlerFunc,
             middlewares: []const MiddleFunc,
         ) !void {
-            var radix = reverb.routes[@as(usize, @intFromEnum(Methods.POST))];
+            var radix = reverb.routes[@as(usize, @backingInt(Methods.POST))];
             const out = try std.fmt.allocPrint(reverb.arena, "{s}", .{path});
             try radix.addRoute(out, handler, middlewares);
             const end_colon_op = std.mem.indexOf(u8, path, "/:");
@@ -413,7 +413,7 @@ pub fn Server(comptime Config: type) type {
             handler: HandlerFunc,
             middlewares: []const MiddleFunc,
         ) !void {
-            var radix = reverb.routes[@as(usize, @intFromEnum(Methods.HEAD))];
+            var radix = reverb.routes[@as(usize, @backingInt(Methods.HEAD))];
             const out = try std.fmt.allocPrint(reverb.arena, "{s}", .{path});
             try radix.addRoute(out, handler, middlewares);
             const end_colon_op = std.mem.indexOf(u8, path, "/:");
@@ -442,7 +442,7 @@ pub fn Server(comptime Config: type) type {
             handler: HandlerFunc,
             middlewares: []const MiddleFunc,
         ) !void {
-            var radix = reverb.routes[@as(usize, @intFromEnum(Methods.OPTIONS))];
+            var radix = reverb.routes[@as(usize, @backingInt(Methods.OPTIONS))];
             const out = try std.fmt.allocPrint(reverb.arena, "{s}", .{path});
             try radix.addRoute(out, handler, middlewares);
             const end_colon_op = std.mem.indexOf(u8, path, "/:");
@@ -471,7 +471,7 @@ pub fn Server(comptime Config: type) type {
             handler: HandlerFunc,
             middlewares: []const MiddleFunc,
         ) !void {
-            var radix = reverb.routes[@as(usize, @intFromEnum(Methods.CONNECT))];
+            var radix = reverb.routes[@as(usize, @backingInt(Methods.CONNECT))];
             const out = try std.fmt.allocPrint(reverb.arena, "{s}", .{path});
             try radix.addRoute(out, handler, middlewares);
             const end_colon_op = std.mem.indexOf(u8, path, "/:");
@@ -500,7 +500,7 @@ pub fn Server(comptime Config: type) type {
             handler: HandlerFunc,
             middlewares: []const MiddleFunc,
         ) !void {
-            var radix = reverb.routes[@as(usize, @intFromEnum(Methods.TRACE))];
+            var radix = reverb.routes[@as(usize, @backingInt(Methods.TRACE))];
             const out = try std.fmt.allocPrint(reverb.arena, "{s}", .{path});
             try radix.addRoute(out, handler, middlewares);
             const end_colon_op = std.mem.indexOf(u8, path, "/:");

@@ -28,7 +28,7 @@
 
     // Tracks the earliest Zig version that the package considers to be a
     // supported use case.
-    .minimum_zig_version = "0.16.0",
+    .minimum_zig_version = "0.17.0",
 
     // This field is optional.
     // Each dependency must either provide a `url` and `hash`, or a `path`.
@@ -41,8 +41,8 @@
         // checkout. To develop against a local Loom, swap this for
         // `.{ .path = "../loom" }` temporarily — don't commit that form.
         .loom = .{
-            .url = "git+https://github.com/tether-labs/Loom.git#8d791ac22e094dd6e1851b200d9c44fd575fd421",
-            .hash = "loom-0.0.0--12JvnjhAwCXyoHKe0c7zG2IK0Su9oUNUHjnicFQ4kQN",
+            .url = "git+https://github.com/tether-labs/Loom.git#f200e81f586f6cc668fef8e0835c6de3e82dfc82",
+            .hash = "loom-0.0.0--12JvlbhAwDNQbtoWUq9_mRqRYsn4m6HtMHZ1cy_NTtZ",
         },
         //.example = .{
         //    // When updating this field to a new URL, be sure to delete the corresponding

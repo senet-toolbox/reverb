@@ -152,7 +152,7 @@ pub const Harness = struct {
 
     fn connectOnce(port: u16) !Connection {
         const rc = system.socket(posix.AF.INET, posix.SOCK.STREAM, posix.IPPROTO.TCP);
-        if (@intFromEnum(posix.errno(rc)) != 0) return error.SocketFailed;
+        if (@backingInt(posix.errno(rc)) != 0) return error.SocketFailed;
         const fd: posix.socket_t = @intCast(rc);
         errdefer _ = system.close(fd);
 
@@ -160,7 +160,7 @@ pub const Harness = struct {
             .family = posix.AF.INET,
             .port = std.mem.nativeToBig(u16, port),
             .addr = @bitCast([4]u8{ 127, 0, 0, 1 }),
-            .zero = .{0} ** 8,
+            .zero = @splat(0),
         };
 
         while (true) {

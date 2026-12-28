@@ -36,7 +36,7 @@ pub fn main() !void {
 
 ## Requirements
 
-Zig 0.16.0. Linux and macOS.
+Zig 0.17.0. Linux and macOS.
 
 ## Install
 
