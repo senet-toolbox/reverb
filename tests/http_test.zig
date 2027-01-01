@@ -761,3 +761,125 @@ test "JSON responses do not grow the server's memory per request" {
         return error.JsonRetainsMemoryPerRequest;
     };
 }
+
+// The request's method picks a route tree. There were five, for seven
+// methods, so these two indexed past the end and took the server down.
+test "TRACE and CONNECT are answered like any other method" {
+    const allocator = testing.allocator;
+    var h = try Harness.start(allocator, &routes);
+    defer h.stop();
+
+    for ([_][]const u8{ "TRACE", "CONNECT", "OPTIONS", "HEAD" }) |method| {
+        const request = try std.fmt.allocPrint(allocator, "{s} /nope HTTP/1.1\r\nHost: localhost\r\n\r\n", .{method});
+        defer allocator.free(request);
+        const response = try h.roundTrip(request);
+        defer allocator.free(response);
+        errdefer std.debug.print("{s}: {s}\n", .{ method, response });
+        try testing.expectEqual(@as(u16, if (std.mem.eql(u8, method, "OPTIONS")) 200 else 404), try harness.statusCode(response));
+    }
+
+    const response = try h.roundTrip("GET /ping HTTP/1.1\r\nHost: localhost\r\n\r\n");
+    defer allocator.free(response);
+    try testing.expectEqualStrings("pong", try harness.body(response));
+}
+
+fn listNames(ctx: *reverb.Context) !void {
+    try ctx.ARRAY([]const []const u8, &.{ "a", "b" });
+}
+
+fn upload(ctx: *reverb.Context) !void {
+    const form = try ctx.parseMulti();
+    var out = std.Io.Writer.Allocating.init(ctx.requestAllocator());
+    for (form.form_data.items) |part| {
+        try out.writer.print("{s}|{s}|{s}|{s};", .{ part.field_name, part.filename orelse "-", part.content_type, part.content });
+    }
+    try ctx.STRING(out.written());
+}
+
+fn setupMore(server: *harness.Server) !void {
+    try server.groupRoutes("/api", &.{
+        .{ .path = "/ping", .method = .GET, .handler = ping, .middlewares = &.{} },
+        .{ .path = "/echo", .method = .POST, .handler = echoBody, .middlewares = &.{} },
+        .{ .path = "/users/:id", .method = .DELETE, .handler = showUser, .middlewares = &.{} },
+    });
+    try server.addRoute("/names", .GET, listNames, &.{});
+    try server.trace("/ping", ping, &.{});
+    try server.connect("/ping", ping, &.{});
+    try server.post("/upload", upload, &.{});
+    try server.useStatic("tests/static");
+}
+
+fn expectBody(h: *Harness, request: []const u8, status: u16, expected: ?[]const u8) !void {
+    const response = try h.roundTrip(request);
+    defer testing.allocator.free(response);
+    errdefer std.debug.print("request: {s}\nresponse: {s}\n", .{ request, response });
+    try testing.expectEqual(status, try harness.statusCode(response));
+    if (expected) |text| try testing.expectEqualStrings(text, try harness.body(response));
+}
+
+test "grouped routes, addRoute, trace and connect" {
+    var h = try Harness.startWith(testing.allocator, &routes, .{ .setup = setupMore });
+    defer h.stop();
+    try expectBody(&h, "GET /api/ping HTTP/1.1\r\nHost: l\r\n\r\n", 200, "pong");
+    try expectBody(&h, "POST /api/echo HTTP/1.1\r\nHost: l\r\nContent-Length: 2\r\n\r\nhi", 200, "hi");
+    try expectBody(&h, "DELETE /api/users/7 HTTP/1.1\r\nHost: l\r\n\r\n", 200, "7");
+    try expectBody(&h, "TRACE /ping HTTP/1.1\r\nHost: l\r\n\r\n", 200, "pong");
+    try expectBody(&h, "CONNECT /ping HTTP/1.1\r\nHost: l\r\n\r\n", 200, "pong");
+    const response = try h.roundTrip("GET /names HTTP/1.1\r\nHost: l\r\n\r\n");
+    defer testing.allocator.free(response);
+    const names = try std.json.parseFromSlice([]const []const u8, testing.allocator, try harness.body(response), .{});
+    defer names.deinit();
+    try testing.expectEqual(@as(usize, 2), names.value.len);
+    try testing.expectEqualStrings("b", names.value[1]);
+}
+
+test "useStatic serves the folder's files and nothing else" {
+    var h = try Harness.startWith(testing.allocator, &routes, .{ .setup = setupMore });
+    defer h.stop();
+    try expectBody(&h, "GET /tests/static/hello.txt HTTP/1.1\r\nHost: l\r\n\r\n", 200, "hello\n");
+    try expectBody(&h, "GET /tests/static/two%20words.txt HTTP/1.1\r\nHost: l\r\n\r\n", 200, "spaced\n");
+    const response = try h.roundTrip("GET /tests/static/hello.txt?v=1 HTTP/1.1\r\nHost: l\r\n\r\n");
+    defer testing.allocator.free(response);
+    try testing.expect(std.mem.indexOf(u8, response, "text/plain") != null);
+    try expectBody(&h, "GET /tests/static/hello.txt?next=/a/b HTTP/1.1\r\nHost: l\r\n\r\n", 200, "hello\n");
+    for ([_][]const u8{
+        "/tests/static/missing.txt",
+        "/tests/static/..",
+        "/tests/static/../harness.zig",
+        "/tests/static/..%2Fharness.zig",
+        "/tests/static/%2e%2e%2fharness.zig",
+        "/tests/static/..%5charness.zig",
+        "/tests/static/..?x=/a",
+        "/tests/static/harness.zig?x=/../../",
+        "/tests/static/inner",
+        "/tests/static/inner/deep.txt",
+        "/tests/static/inner%2Fdeep.txt",
+        "/tests/static/hello.txt%00.png",
+    }) |path| {
+        const request = try std.fmt.allocPrint(testing.allocator, "GET {s} HTTP/1.1\r\nHost: l\r\n\r\n", .{path});
+        defer testing.allocator.free(request);
+        try expectBody(&h, request, 404, null);
+    }
+    try expectBody(&h, "GET /ping HTTP/1.1\r\nHost: l\r\n\r\n", 200, "pong");
+}
+
+test "parseMulti reads fields and files, binary ones too" {
+    var h = try Harness.startWith(testing.allocator, &routes, .{ .setup = setupMore });
+    defer h.stop();
+    const form = "--X1\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nA; \"b\"\r\n" ++
+        "--X1\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a;b.bin\"\r\nContent-Type: image/png\r\n\r\n\x01\n\r\n--X\n\r\n" ++
+        "--X1\r\nContent-Disposition: form-data; name=\"empty\"\r\n\r\n\r\n--X1--\r\n";
+    const head = "POST /upload HTTP/1.1\r\nHost: l\r\nContent-Type: multipart/form-data; boundary=X1\r\nContent-Length: ";
+    var buf: [1024]u8 = undefined;
+    try expectBody(
+        &h,
+        try std.fmt.bufPrint(&buf, head ++ "{d}\r\n\r\n{s}", .{ form.len, form }),
+        200,
+        "title|-|text/plain|A; \"b\";file|a;b.bin|image/png|\x01\n\r\n--X\n;empty|-|text/plain|;",
+    );
+    // Cut short or not a form at all: an error, not a crash.
+    for ([_][]const u8{ "", "--", "--X1", "--X1\r\n", "--X1\r\n\r\n", form[0 .. form.len - 8], "hello\r\n" }) |broken| {
+        try expectBody(&h, try std.fmt.bufPrint(&buf, head ++ "{d}\r\n\r\n{s}", .{ broken.len, broken }), 500, null);
+    }
+    try expectBody(&h, "GET /ping HTTP/1.1\r\nHost: l\r\n\r\n", 200, "pong");
+}

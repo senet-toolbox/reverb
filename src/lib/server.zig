@@ -40,8 +40,8 @@ pub fn Server(comptime Config: type) type {
         pub const MAX_RECV_SIZE: usize = (Config{}).max_body_size;
 
         var use_cors: bool = false;
-        // Radix tree
-        routes: [5]Radix,
+        /// One radix tree per entry of `Methods`, in its order.
+        routes: [method_count]Radix,
         arena: Allocator,
         config: Config,
         tracking_allocator: ?*TrackingAllocator = null,
@@ -138,6 +138,7 @@ pub fn Server(comptime Config: type) type {
             CONNECT,
             TRACE,
         };
+        const method_count = @typeInfo(Methods).@"enum".field_names.len;
 
         /// Accumulates bytes for one connection until a whole request has
         /// arrived.
@@ -267,7 +268,7 @@ pub fn Server(comptime Config: type) type {
             handler: HandlerFunc,
             middlewares: []const MiddleFunc,
         ) !void {
-            std.log.info("addRoute {s} {s}", .{ path, method });
+            std.log.debug("addRoute {s} {t}", .{ path, method });
             // const idx = MethodLookup.first_char[method[0]];
             var radix = reverb.routes[@as(usize, @backingInt(method))];
             const out = try std.fmt.allocPrint(reverb.arena, "{s}", .{path});
@@ -279,10 +280,7 @@ pub fn Server(comptime Config: type) type {
             }
             // Add the path to the appropriate endpoints array
             switch (method) {
-                .GET => try addToEndpoints(&reverb.end_points.GET, route_path, reverb.arena),
-                .POST => try addToEndpoints(&reverb.end_points.POST, route_path, reverb.arena),
-                .DELETE => try addToEndpoints(&reverb.end_points.DELETE, route_path, reverb.arena),
-                else => return error.CouldNotMatchMethod,
+                inline else => |m| try addToEndpoints(&@field(reverb.end_points, @tagName(m)), route_path, reverb.arena),
             }
             return;
         }
@@ -720,22 +718,8 @@ pub fn Server(comptime Config: type) type {
         /// This is the Cors struct default set to null
         pub var cors: ?Cors = null;
         pub fn new(target: *Reverb, config: Config, arena: Allocator) !void {
-            var radix1: Radix = undefined;
-            try radix1.init(arena);
-
-            var radix2: Radix = undefined;
-            try radix2.init(arena);
-
-            var radix3: Radix = undefined;
-            try radix3.init(arena);
-
-            var radix4: Radix = undefined;
-            try radix4.init(arena);
-
-            var radix5: Radix = undefined;
-            try radix5.init(arena);
-
-            const routes_map = [5]Radix{ radix1, radix2, radix3, radix4, radix5 };
+            var routes: [method_count]Radix = undefined;
+            for (&routes) |*radix| try radix.init(arena);
 
             // An optional field, so existing Config types keep loom's own
             // default of 0.0.0.0 and only callers that ask for a specific
@@ -764,7 +748,7 @@ pub fn Server(comptime Config: type) type {
 
             target.* = .{
                 .arena = arena,
-                .routes = routes_map,
+                .routes = routes,
                 .logger = logger,
                 .loom = loom,
                 .config = config,
@@ -830,23 +814,11 @@ pub fn Server(comptime Config: type) type {
                 request_buffer.reset(self.arena);
             }
             self.arena.free(self.request_buffers);
-            if (self.end_points.GET) |ep_get| {
-                for (ep_get) |elem| {
-                    self.arena.free(elem);
+            inline for (@typeInfo(EndPoints).@"struct".field_names) |name| {
+                if (@field(self.end_points, name)) |paths| {
+                    for (paths) |path| self.arena.free(path);
+                    self.arena.free(paths);
                 }
-                self.arena.free(ep_get);
-            }
-            if (self.end_points.POST) |ep_post| {
-                for (ep_post) |elem| {
-                    self.arena.free(elem);
-                }
-                self.arena.free(ep_post);
-            }
-            if (self.end_points.PATCH) |ep_patch| {
-                for (ep_patch) |elem| {
-                    self.arena.free(elem);
-                }
-                self.arena.free(ep_patch);
             }
         }
 
@@ -866,12 +838,8 @@ pub fn Server(comptime Config: type) type {
             reverb.wss = try WSS.init(wss_config);
         }
 
-        fn initTripwire(reverb: *Reverb) !void {
-            reverb.tripwire.init(reverb.arena);
-        }
-
         pub fn useTripwire(reverb: *Reverb) !void {
-            reverb.tripwire.init(reverb.arena);
+            reverb.tripwire.init(&reverb.arena);
         }
         //
         fn initMetrics(reverb: *Reverb) !void {
@@ -888,28 +856,41 @@ pub fn Server(comptime Config: type) type {
             use_cors = true;
         }
 
+        /// Serves the files directly in `dir` (relative to the working
+        /// directory) at `/dir/<file>`: `useStatic("assets")` answers
+        /// `GET /assets/logo.svg` with `./assets/logo.svg`. Folders inside
+        /// `dir` are not served; call it once for each.
         pub fn useStatic(reverb: *Reverb, dir: []const u8) !void {
-            const path = try std.fmt.allocPrint(reverb.arena, "/{s}/:file", .{dir});
+            const path = try std.fmt.allocPrint(reverb.arena, "/{s}/:file", .{std.mem.trim(u8, dir, "/")});
             defer reverb.arena.free(path);
             try reverb.addRoute(path, .GET, staticHandler, &[_]MiddleFunc{});
         }
 
-        threadlocal var buf: [524288]u8 = undefined;
-        var file_path: [512]u8 = undefined;
+        fn staticHandler(ctx: *Context) !void {
+            const requested = ctx.param("file") orelse return ctx.ERROR(404, "Not found");
+            const name = std.Uri.percentDecodeInPlace(try ctx.requestAllocator().dupe(u8, requested.value));
+            // Only a name in the folder itself: no way up, down or out of it.
+            if (name.len == 0 or std.mem.eql(u8, name, ".") or std.mem.eql(u8, name, "..") or
+                std.mem.indexOfAny(u8, name, "/\\\x00") != null) return ctx.ERROR(404, "Not found");
 
-        // Add a simple in-memory cache for small files
-        // const FileCache = struct {
-        //     data: []const u8 = ,
-        //     content_type: []const u8,
-        // }{};
+            // All but the last segment is the path `useStatic` registered.
+            // `route` still has the query string, which may hold slashes too.
+            const route = ctx.route[0 .. std.mem.indexOfScalar(u8, ctx.route, '?') orelse ctx.route.len];
+            const folder = route[0 .. std.mem.lastIndexOfScalar(u8, route, '/') orelse 0];
+            const path = try std.fmt.allocPrint(ctx.requestAllocator(), ".{s}/{s}", .{ folder, name });
 
-        fn staticHandler(static_ctx: *Context) !void {
-            file_path[0] = '.';
-            @memcpy(file_path[1 .. static_ctx.route.len + 1], static_ctx.route);
-            const file = try std.fs.cwd().openFile(file_path[0 .. static_ctx.route.len + 1], .{});
-            defer file.close();
-            const bytes_read = try std.posix.pread(file.handle, &buf, 0);
-            try static_ctx.FILE(buf[0..bytes_read]);
+            const io = ctx.client.?.io;
+            const file = std.Io.Dir.cwd().openFile(io, path, .{}) catch return ctx.ERROR(404, "Not found");
+            const stat = file.stat(io) catch |err| {
+                file.close(io);
+                return err;
+            };
+            if (stat.kind != .file) {
+                file.close(io);
+                return ctx.ERROR(404, "Not found");
+            }
+            // Loom closes the file once it is sent.
+            try ctx.FILE(file);
         }
 
         /// Backing store for the assembled CORS header block.

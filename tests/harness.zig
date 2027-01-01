@@ -31,9 +31,11 @@ pub const Options = struct {
     /// server expects an arena and does not free everything at shutdown,
     /// so this should not be leak-checked.
     server_allocator: ?std.mem.Allocator = null,
+    /// Registers what `routes` cannot describe, before the server listens.
+    setup: ?*const fn (server: *Server) anyerror!void = null,
 };
 
-const Server = reverb.Server(Config);
+pub const Server = reverb.Server(Config);
 
 /// `std.Thread.sleep` is gone in Zig 0.16, so this goes straight to the
 /// syscall.
@@ -93,6 +95,8 @@ pub const Harness = struct {
                 .DELETE => try server.delete(route.path, route.handler, &.{}),
             }
         }
+
+        if (options.setup) |setup| try setup(server);
 
         try server.bindListener();
         const port = try server.boundPort();

@@ -91,7 +91,7 @@ fn showUser(ctx: *Context) !void {
 }
 ```
 
-Query-string parameters come from `ctx.queryParam(...)`. Middleware is
+Query-string parameters come from `ctx.param(...)` too, as sent (not URL-decoded). Middleware is
 passed per route as the third argument.
 
 ## Responses

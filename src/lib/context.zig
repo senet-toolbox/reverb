@@ -26,14 +26,16 @@ const CtxError = error{
     MalformedMultiFormContentType,
 };
 
-const Data = struct {
+/// One part of a `multipart/form-data` body.
+pub const Data = struct {
     field_name: []const u8 = "",
+    /// Set when the part is a file.
     filename: ?[]const u8 = null,
-    content_type: []const u8 = "text",
+    content_type: []const u8 = "text/plain",
     content: []const u8 = "",
 };
 
-const MultiForm = struct {
+pub const MultiForm = struct {
     form_data: std.array_list.Managed(Data),
 };
 
@@ -853,7 +855,9 @@ pub fn FILE(self: *Self, file: std.Io.File) !void {
     const file_success_resp =
         "HTTP/1.1 200 OK\r\n" ++
         "Vary: Origin\r\n";
-    const mime_raw = mimeForPath(self.route);
+    // Without the query string: `/app.js?v=2` is JavaScript.
+    const route_end = mem.indexOfScalar(u8, self.route, '?') orelse self.route.len;
+    const mime_raw = mimeForPath(self.route[0..route_end]);
     const mime = std.mem.trimEnd(u8, mime_raw, "\r\n");
     const content_encoding = self.http_header.content_encoding;
 
@@ -1394,139 +1398,9 @@ pub fn stringifyArray(comptime T: type, data: T, writer: *String) !void {
     writer.append_str("]");
 }
 
+/// Sends a slice as a JSON array. The same as `JSON`, which takes slices too.
 pub fn ARRAY(self: *Self, comptime T: type, data: T) !void {
-    var writer = String.new();
-    const ElemT = @typeInfo(T).pointer.child;
-
-    writer.append_str("[");
-    switch (ElemT) {
-        i8, i16, i32, i64, i128, f16, f32, f64, f128 => {
-            for (data, 0..) |elem, i| {
-                const max_len = 20;
-                var buf: [max_len]u8 = undefined;
-                const value = try std.fmt.bufPrint(&buf, "{any}", .{elem});
-                writer.append_str(value);
-                if (i < data.len - 1) writer.append_str(", ");
-            }
-        },
-        bool => {
-            for (data, 0..) |elem, i| {
-                if (elem) {
-                    writer.append_str("true");
-                } else {
-                    writer.append_str("false");
-                }
-                if (i < data.len - 1) writer.append_str(", ");
-            }
-        },
-        [][]const u8, []const []const u8 => {
-            for (data, 0..) |elem, i| {
-                writer.append_str("[");
-                for (elem, 0..) |e, j| {
-                    writer.append_str("\"");
-                    writer.append_str(e);
-                    writer.append_str("\"");
-                    if (j < elem.len - 1) writer.append_str(", ");
-                }
-                writer.append_str("]");
-                if (i < data.len - 1) writer.append_str(", ");
-            }
-        },
-        []i8, []i16, []i32, []i64, []i128, []f16, []f32, []f64, []f128 => {
-            for (data, 0..) |elem, i| {
-                writer.append_str("[");
-                for (elem, 0..) |e, j| {
-                    const max_len = 4;
-                    var buf: [max_len]u8 = undefined;
-                    const value = try std.fmt.bufPrint(&buf, "{any}", .{e});
-                    writer.append_str(value);
-                    if (j > 0) writer.append_str(", ");
-                }
-                writer.append_str("]");
-                if (i < data.len - 1) writer.append_str(", ");
-            }
-        },
-        []const u8 => {
-            for (data, 0..) |elem, i| {
-                writer.append_str("\"");
-                writer.append_str(elem);
-                writer.append_str("\"");
-                if (i < data.len - 1) writer.append_str(", ");
-            }
-        },
-        else => {
-            switch (@typeInfo(ElemT)) {
-                .@"struct" => {
-                    for (data, 0..) |elem, i| {
-                        var inner_writer = String.new();
-                        try fastJson(ElemT, elem, &inner_writer);
-                        const payload = inner_writer.contents[0..inner_writer.len];
-                        writer.append_str(payload);
-                        if (i < data.len - 1) writer.append_str(", ");
-                    }
-                },
-                .pointer => {
-                    for (data, 0..) |elem, i| {
-                        var inner_writer = String.new();
-                        try stringifyArray(ElemT, elem, &inner_writer);
-                        const payload = inner_writer.contents[0..inner_writer.len];
-                        writer.append_str(payload);
-                        if (i < data.len - 1) writer.append_str(", ");
-                    }
-                },
-                else => {},
-            }
-        },
-    }
-    writer.append_str("]");
-
-    const payload = writer.contents[0..writer.len];
-    // const payload = try payload_arr.toOwnedSlice();
-
-    var end: usize = success_resp.len;
-    var start: usize = 0;
-
-    // Success Response
-    @memcpy(buffer[start..end], success_resp);
-    start = success_resp.len;
-
-    // Cors
-    if (cors_headers) |ch| {
-        end += ch.len;
-        @memcpy(buffer[start..end], ch);
-        start += ch.len;
-    }
-
-    const access_ctrl_req_headers = "Access-Control-Allow-Headers: ";
-    end += access_ctrl_req_headers.len;
-    @memcpy(buffer[start..end], access_ctrl_req_headers);
-    start += access_ctrl_req_headers.len;
-
-    end += self.http_header.accept_control_request_headers.len;
-    @memcpy(buffer[start..end], self.http_header.accept_control_request_headers);
-    start += self.http_header.accept_control_request_headers.len;
-
-    end += 2;
-    @memcpy(buffer[start..end], "\r\n");
-    start += 2;
-
-    end += ctnt.len;
-    @memcpy(buffer[start..end], ctnt);
-    start += ctnt.len;
-
-    const max_len = 20;
-    var buf: [max_len]u8 = undefined;
-    const numAsString = try std.fmt.bufPrint(&buf, "{}", .{payload.len});
-    end += numAsString.len;
-    @memcpy(buffer[start..end], numAsString);
-    start += numAsString.len;
-
-    end += crlf.len;
-    @memcpy(buffer[start..end], crlf);
-    start += crlf.len;
-    end += payload.len;
-    @memcpy(buffer[start..end], payload);
-    _ = try posix.write(self.client.?.socket, buffer[0..end]);
+    return self.JSON(T, data);
 }
 
 pub fn JSON(self: *Self, comptime T: type, data: T) !void {
@@ -1575,7 +1449,10 @@ const mimeTypes = .{
     .{ ".webp", "image/webp\r\n" },
     .{ ".gif", "image/gif\r\n" },
     .{ ".svg", "image/svg+xml\r\n" },
-    .{ ".txt", "text/html; charset=utf8\r\n" },
+    .{ ".txt", "text/plain; charset=utf8\r\n" },
+    .{ ".json", "application/json\r\n" },
+    .{ ".ico", "image/x-icon\r\n" },
+    .{ ".pdf", "application/pdf\r\n" },
     .{ ".woff", "font/woff\r\n" },
     .{ ".woff2", "font/woff2\r\n" },
 };
@@ -1610,14 +1487,6 @@ pub fn HTML(self: *Self, payload: []const u8) !void {
 
     try self.client.?.write(self.header_buf[0..end]);
     try stream(self.client.?, payload);
-}
-
-pub fn SET(self: *Self, key: []const u8, comptime T: type, data: T) !void {
-    var json = std.array_list.Managed(u8).init(self.arena);
-    defer json.deinit();
-    try std.json.stringify(data, .{}, json.writer());
-    const json_str = json.toOwnedSlice();
-    self.setValues.put(key, json_str);
 }
 
 pub fn addCookie(self: *Self, cookie: Cookie) !void {
@@ -1747,57 +1616,62 @@ pub fn parseForm(self: *Self) !void {
     }
 }
 
-pub fn parseMulti(self: *Self) !void {
-    if (self.content_type != helpers.ContentType.MultiForm) return CtxError.MalformedFormContentType;
-    const payload = self.payload[0..self.content_length];
-    const boundary_terminator = helpers.findCRLF(payload);
-    const boundary = payload[0..boundary_terminator];
-    // var pos: usize = 0;
-    // while (pos < sentinal) {
-    // }
-    var multi_form: MultiForm = MultiForm{
-        .form_data = std.array_list.Managed(Data).init(self.arena),
-    };
-    var boundary_itr = mem.tokenizeSequence(u8, payload, boundary);
-    _ = boundary_itr.next();
-    while (boundary_itr.next()) |boundary_section| {
-        // we do this since the last boundary contains --;
-        _ = boundary_itr.peek() orelse continue;
-        var data: Data = Data{};
-        var field_name: []const u8 = undefined;
-        var content: []const u8 = undefined;
-        var content_type: []const u8 = undefined;
-        var filename: ?[]const u8 = null;
-        var form_itr = mem.tokenizeSequence(u8, boundary_section, "\n");
-        while (form_itr.next()) |form_data| {
-            // name="username"
-            if (mem.startsWith(u8, form_data, "Content-Disposition: form-data; name=")) {
-                var form_key_itr = mem.splitSequence(u8, form_data[37..], "; ");
-                // "username"
-                field_name = form_key_itr.next().?;
-                field_name = field_name[1 .. field_name.len - 1];
-                data.field_name = field_name;
-                if (form_key_itr.next()) |form_key_type| {
-                    // filename="avatar.jpg"
-                    const idx = (mem.sliceTo(form_key_type, '"')).len + 1;
-                    filename = form_key_type[idx .. form_key_type.len - 1];
-                    data.filename = filename;
-                }
-            } else {
-                if (mem.startsWith(u8, form_data, "Content-Type: ")) {
-                    const idx = (mem.sliceTo(form_data, ':')).len + 2;
-                    content_type = form_data[idx..form_data.len];
-                    data.content_type = content_type;
-                } else {
-                    content = form_data;
-                    data.content = content;
-                }
+/// Splits a `multipart/form-data` body (a form with files) into its parts.
+/// Everything in them points into the request: copy what you keep.
+pub fn parseMulti(self: *Self) !MultiForm {
+    if (self.http_header.content_type != helpers.ContentType.MultiForm) return CtxError.MalformedMultiFormContentType;
+    return splitMultiForm(self.requestAllocator(), self.payload[0..self.content_length]);
+}
+
+fn splitMultiForm(allocator: mem.Allocator, payload: []const u8) !MultiForm {
+    var multi_form: MultiForm = .{ .form_data = std.array_list.Managed(Data).init(allocator) };
+    errdefer multi_form.form_data.deinit();
+
+    const boundary_end = mem.indexOf(u8, payload, "\r\n") orelse return error.MalformedMultiForm;
+    const boundary = payload[0..boundary_end];
+    if (boundary.len < 3 or !mem.startsWith(u8, boundary, "--")) return error.MalformedMultiForm;
+    const delimiter = try std.fmt.allocPrint(allocator, "\r\n{s}", .{boundary});
+    defer allocator.free(delimiter);
+
+    // `rest` starts right after a boundary: a line break before another part,
+    // or the two dashes that end the form.
+    var rest = payload[boundary_end..];
+    while (!mem.startsWith(u8, rest, "--")) {
+        if (!mem.startsWith(u8, rest, "\r\n")) return error.MalformedMultiForm;
+        // Keeps the line break, so a part without headers has its blank line.
+        const head_end = mem.indexOf(u8, rest, "\r\n\r\n") orelse return error.MalformedMultiForm;
+        const content = rest[head_end + 4 ..];
+        const content_end = mem.indexOf(u8, content, delimiter) orelse return error.MalformedMultiForm;
+
+        var data: Data = .{ .content = content[0..content_end] };
+        var lines = mem.tokenizeSequence(u8, rest[0..head_end], "\r\n");
+        while (lines.next()) |line| {
+            const colon = mem.indexOfScalar(u8, line, ':') orelse continue;
+            const value = mem.trim(u8, line[colon + 1 ..], " \t");
+            if (std.ascii.eqlIgnoreCase(line[0..colon], "Content-Type")) {
+                data.content_type = value;
+            } else if (std.ascii.eqlIgnoreCase(line[0..colon], "Content-Disposition")) {
+                data.field_name = quotedParam(value, "name") orelse "";
+                data.filename = quotedParam(value, "filename");
             }
         }
         try multi_form.form_data.append(data);
+        rest = content[content_end + delimiter.len ..];
     }
     return multi_form;
-    // self.multi_form = multi_form;
+}
+
+/// The value of `; name="value"` in a header.
+fn quotedParam(header: []const u8, name: []const u8) ?[]const u8 {
+    var rest = header[mem.indexOfScalar(u8, header, ';') orelse return null ..];
+    while (mem.indexOf(u8, rest, "=\"")) |equals| {
+        const key = mem.trim(u8, rest[0..equals], "; \t");
+        const value = rest[equals + 2 ..];
+        const end = mem.indexOfScalar(u8, value, '"') orelse return null;
+        if (std.ascii.eqlIgnoreCase(key, name)) return value[0..end];
+        rest = value[end + 1 ..];
+    }
+    return null;
 }
 
 // TODO figure what the hell is wrong with struct fields set to []const u8,
